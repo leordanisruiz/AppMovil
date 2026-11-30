@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "454568113950",
-    "project_id": "portal-operadores-suma",
-    "storage_bucket": "portal-operadores-suma.firebasestorage.app"
+    "project_number": "408736436403",
+    "project_id": "portal-operadores-suma-a69fc",
+    "storage_bucket": "portal-operadores-suma-a69fc.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:454568113950:android:2e411fe5e76a4631a3fb0f",
+        "mobilesdk_app_id": "1:408736436403:android:8bb11e7cb449243b4ae0c6",
         "android_client_info": {
           "package_name": "com.sumaaplicaciones.portaloperadores"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyBUuB6-NdpaqFjE8MKjDcOIUhbzVgVj7dU"
+          "current_key": "AIzaSyDtjb2oA09cmitqbFzXew3bdz_a5Hhdb0g"
         }
       ],
       "services": {
