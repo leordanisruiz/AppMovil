@@ -18,6 +18,13 @@ class Settings:
     jwt_secret_key: str | None
     jwt_algorithm: str
     access_token_expire_minutes: int
+    login_max_failed_attempts: int = 3
+    login_failure_window_minutes: int = 15
+    login_lock_minutes: int = 15
+    task_burst_max_creations: int = 10
+    task_burst_window_minutes: int = 1
+    task_burst_lock_minutes: int = 60
+    trusted_proxy_cidrs: tuple[str, ...] = ()
     evidencias_path: str = r"\\172.20.10.32\web"
     expo_push_token_encryption_key: str | None = None
     expo_access_token: str | None = None
@@ -62,6 +69,29 @@ def get_settings() -> Settings:
         jwt_algorithm=os.getenv("JWT_ALGORITHM", "HS256"),
         access_token_expire_minutes=int(
             os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
+        ),
+        login_max_failed_attempts=max(
+            1, int(os.getenv("LOGIN_MAX_FAILED_ATTEMPTS", "3"))
+        ),
+        login_failure_window_minutes=max(
+            1, int(os.getenv("LOGIN_FAILURE_WINDOW_MINUTES", "15"))
+        ),
+        login_lock_minutes=max(1, int(os.getenv("LOGIN_LOCK_MINUTES", "15"))),
+        task_burst_max_creations=max(
+            1, int(os.getenv("TASK_BURST_MAX_CREATIONS", "10"))
+        ),
+        task_burst_window_minutes=max(
+            1, int(os.getenv("TASK_BURST_WINDOW_MINUTES", "1"))
+        ),
+        task_burst_lock_minutes=max(
+            1, int(os.getenv("TASK_BURST_LOCK_MINUTES", "60"))
+        ),
+        trusted_proxy_cidrs=tuple(
+            value.strip()
+            for value in os.getenv(
+                "TRUSTED_PROXY_CIDRS", ""
+            ).split(",")
+            if value.strip()
         ),
         evidencias_path=os.getenv(
             "EVIDENCIAS_PATH",

@@ -7,7 +7,10 @@ export type PortalSection =
   | 'tareas-creadas'
   | 'asignacion-tareas'
   | 'mis-datos'
-  | 'evidencias';
+  | 'evidencias'
+  | 'desbloqueo-cuenta'
+  | 'cambiar-contrasena'
+  | 'crear-usuario';
 
 export type MenuItemValue = PortalSection | 'programacion';
 
@@ -42,16 +45,29 @@ const menuItems: MenuItem[] = [
     icon: '＋',
   },
   { label: 'Mis datos', value: 'mis-datos', description: 'Perfil del Usuario' },
+  { label: 'Desbloqueo de cuenta', value: 'desbloqueo-cuenta', description: 'Gestionar bloqueos de acceso', icon: '⌑' },
+  { label: 'Cambiar Contraseña', value: 'cambiar-contrasena', description: 'Restablecer clave administrativa', icon: '⌑' },
+  { label: 'Crear usuario', value: 'crear-usuario', description: 'Habilitar personal en la plataforma', icon: '＋' },
 ];
 
-export function getVisibleMenuItems(canAssignTasks: boolean, isOperator: boolean): MenuItem[] {
+export function getVisibleMenuItems(
+  canAssignTasks: boolean,
+  isOperator: boolean,
+  canCreateTasks: boolean = canAssignTasks,
+  canManageSecurity: boolean = false,
+): MenuItem[] {
+  if (canManageSecurity) return menuItems;
+
   return menuItems.filter(
     (item) =>
-      (item.value !== 'asignacion-tareas' || canAssignTasks) &&
+      (item.value !== 'asignacion-tareas' || canCreateTasks) &&
       (item.value !== 'novedades' || isOperator) &&
       (item.value !== 'programacion' || isOperator) &&
       (item.value !== 'tareas' || !canAssignTasks) &&
-      (item.value !== 'tareas-creadas' || canAssignTasks),
+      (item.value !== 'tareas-creadas' || canAssignTasks) &&
+      (item.value !== 'desbloqueo-cuenta' || canManageSecurity) &&
+      (item.value !== 'cambiar-contrasena' || canManageSecurity) &&
+      (item.value !== 'crear-usuario' || canManageSecurity),
   );
 }
 

@@ -140,14 +140,14 @@ class AuthServiceTests(unittest.TestCase):
 
     def test_administrative_user_can_login_with_hashed_password(self) -> None:
         repository = AdministrativeOperadorRepository()
-        usuario_repository = StubUsuarioAppRepository(hash_password("12345678"))
+        usuario_repository = StubUsuarioAppRepository(hash_password("123456"))
         usuario_repository.usuario.rol_id = 2
         service = AuthService(repository, usuario_repository)
 
         response = service.login(
             self.db,
             identificacion="5843452",
-            password="12345678",
+            password="123456",
         )
 
         self.assertIsNone(response.empleado.Codigo)

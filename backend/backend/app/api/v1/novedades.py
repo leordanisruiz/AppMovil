@@ -82,7 +82,7 @@ def marcar_novedad_vista(
     response_model=PushTokenResponse,
     responses={
         401: {"description": "Token de acceso inválido."},
-        403: {"description": "Solo operadores activos o usuarios activos con rol 1 o 2 pueden registrar el dispositivo."},
+        403: {"description": "Solo operadores activos, operadores sin código con rol 3 o usuarios administrativos activos pueden registrar el dispositivo."},
         503: {"description": "El registro de notificaciones no está disponible."},
     },
 )

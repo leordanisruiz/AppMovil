@@ -363,7 +363,9 @@ export function TasksSection({ operatorCode, initialStatusFilter = 'TODAS' }: Ta
       <View style={styles.noticeCard}>
         <Text style={styles.noticeTitle}>Tareas no disponibles</Text>
         <Text style={styles.bodyText}>
-          Esta función está disponible para perfiles con código de operador.
+          {operator?.rolId === 3
+            ? 'Tu cuenta de operador está habilitada. Las tareas se mostrarán cuando Kactus genere tu código de operador.'
+            : 'Esta función está disponible para perfiles con código de operador.'}
         </Text>
       </View>
     );

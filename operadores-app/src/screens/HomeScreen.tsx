@@ -47,6 +47,9 @@ import { getResponsiveLayout } from '../constants/responsive';
 import { getVisibleMenuItems, openSchedulePage, type MenuItemValue, type PortalSection } from '../constants/navigationMenu';
 import { ResponsiveShell } from '../components/ResponsiveLayouts';
 import { EvidenceLibrarySection } from '../components/EvidenceLibrarySection';
+import { AccountSecuritySection } from '../components/AccountSecuritySection';
+import { ChangeAdministrativePasswordSection } from '../components/ChangeAdministrativePasswordSection';
+import { CreateUserSection } from '../components/CreateUserSection';
 import type { TaskStatus } from '../types/tarea';
 
 type WelcomeNoticeContent = {
@@ -65,6 +68,9 @@ const sectionTitles: Record<PortalSection, string> = {
   'asignacion-tareas': 'Asignación de tareas',
   'mis-datos': 'Mis datos',
   evidencias: 'Evidencias',
+  'desbloqueo-cuenta': 'Desbloqueo de cuenta',
+  'cambiar-contrasena': 'Cambiar Contraseña',
+  'crear-usuario': 'Crear usuario',
 };
 
 const appVersion = Constants.expoConfig?.version ?? '1.2.7';
@@ -90,8 +96,11 @@ export function HomeScreen() {
   const navigation = useNavigation();
   const operatorCode = operator?.codigo?.trim() || null;
   const canAssignTasks = operator?.rolId === 1 || operator?.rolId === 2;
-  const canViewNovelties = Boolean(operatorCode) && !canAssignTasks;
-  const canRegisterPush = Boolean(operatorCode) || canAssignTasks;
+  const canCreateTasks = operator?.rolId === 1;
+  const isSuperAdmin = operator?.rolId === 0;
+  const isCodeLessOperator = operator?.rolId === 3 && !operatorCode;
+  const canViewNovelties = (Boolean(operatorCode) || operator?.rolId === 3) && !canAssignTasks;
+  const canRegisterPush = Boolean(operatorCode) || canAssignTasks || operator?.rolId === 3;
   const {
     data: novedades,
     isLoading,
@@ -379,7 +388,12 @@ export function HomeScreen() {
     setIsMenuOpen(false);
   };
 
-  const visibleMenuItems = getVisibleMenuItems(canAssignTasks, canViewNovelties);
+  const visibleMenuItems = getVisibleMenuItems(
+    canAssignTasks,
+    canViewNovelties,
+    canCreateTasks,
+    isSuperAdmin,
+  );
   const dashboardTasks = canAssignTasks ? createdTasksQuery.data : tareasQuery.data;
   const activeSectionTitle = activeSection === 'novedades' && noveltyCategory
     ? noveltyCategories.find((item) => item.id === noveltyCategory)?.label ?? 'Novedades'
@@ -556,6 +570,8 @@ export function HomeScreen() {
                   onTasks={openTasksWithFilter}
                   onNovelties={(category) => { setNoveltyCategory(category); selectSection('novedades'); }}
                   onEvidence={() => selectSection('evidencias')}
+                  isSuperAdmin={isSuperAdmin}
+                  onAdminAction={selectSection}
                   loading={(canAssignTasks ? createdTasksQuery.isLoading : tareasQuery.isLoading) || isLoading}
                 />
               ) : null}
@@ -572,6 +588,10 @@ export function HomeScreen() {
                   </Text>
                 </View>
               </View> : null}
+
+              {!isDesktop && isSuperAdmin ? (
+                <SuperAdminQuickActions onSelect={selectSection} />
+              ) : null}
 
               {!isDesktop ? <SectionHeading
                 title="Resumen de operación"
@@ -597,7 +617,7 @@ export function HomeScreen() {
                   </Pressable>
                 ) : (
                   <>
-                    {operatorCode ? noveltyCategories.map(({ id, label }) => (
+                    {(operatorCode || operator?.rolId === 3) ? noveltyCategories.map(({ id, label }) => (
                       <Pressable key={id} accessibilityRole="button"
                         onPress={() => { setNoveltyCategory(id); selectSection('novedades'); }}
                         style={styles.summaryCard}>
@@ -678,7 +698,7 @@ export function HomeScreen() {
               </View>
 
               {!operatorCode ? (
-                <NovedadesNoAplica />
+                <NovedadesNoAplica isCodeLessOperator={isCodeLessOperator} />
               ) : isLoading ? (
                 <ActivityIndicator color={colors.primary} style={styles.feedback} />
               ) : isError ? (
@@ -770,8 +790,17 @@ export function HomeScreen() {
             <CreatedTasksSection initialStatusFilter={taskInitialFilter} />
           ) : null}
           {activeSection === 'evidencias' ? <EvidenceLibrarySection operatorCode={operatorCode} /> : null}
-          {activeSection === 'asignacion-tareas' && canAssignTasks ? (
+          {activeSection === 'asignacion-tareas' && canCreateTasks ? (
             <TaskAssignmentSection />
+          ) : null}
+          {activeSection === 'desbloqueo-cuenta' && isSuperAdmin ? (
+            <AccountSecuritySection />
+          ) : null}
+          {activeSection === 'cambiar-contrasena' && isSuperAdmin ? (
+            <ChangeAdministrativePasswordSection />
+          ) : null}
+          {activeSection === 'crear-usuario' && isSuperAdmin ? (
+            <CreateUserSection />
           ) : null}
 
           {logoutError ? <Text style={styles.logoutError}>{logoutError}</Text> : null}
@@ -893,11 +922,11 @@ export function HomeScreen() {
 }
 
 function DesktopDashboard({
-  firstName, pending, inProgress, completed, closed, novelties, showNovelties, evidenceCount, onTasks, onNovelties, onEvidence, loading,
+  firstName, pending, inProgress, completed, closed, novelties, showNovelties, evidenceCount, onTasks, onNovelties, onEvidence, isSuperAdmin, onAdminAction, loading,
 }: {
   firstName: string; pending: number; inProgress: number; completed: number; closed: number; novelties: NovedadesResumen | undefined;
   showNovelties: boolean;
-  evidenceCount: number; onTasks: (filter: 'TODAS' | TaskStatus) => void; onNovelties: (category: CategoriaNovedad) => void; onEvidence: () => void; loading: boolean;
+  evidenceCount: number; onTasks: (filter: 'TODAS' | TaskStatus) => void; onNovelties: (category: CategoriaNovedad) => void; onEvidence: () => void; isSuperAdmin: boolean; onAdminAction: (section: PortalSection) => void; loading: boolean;
 }) {
   const noveltyMetrics = noveltyCategories.map(({ id, label }) => ({
     label, value: categoryCount(novelties, id), icon: noveltyIcons[id], tone: '#FFF0F0', action: () => onNovelties(id),
@@ -913,12 +942,41 @@ function DesktopDashboard({
   return (
     <View style={styles.dashboard}>
       <View style={styles.dashboardIntro}><View><Text style={styles.dashboardEyebrow}>PANEL DE CONTROL</Text><Text style={styles.dashboardTitle}>Hola, {firstName}</Text><Text style={styles.dashboardCopy}>Estado actual de tu operación y actividad asignada.</Text></View><View style={styles.dashboardDate}><Text style={styles.dashboardDateLabel}>HOY</Text><Text style={styles.dashboardDateValue}>{new Intl.DateTimeFormat('es-CO', { dateStyle: 'long' }).format(new Date())}</Text></View></View>
+      {isSuperAdmin ? <SuperAdminQuickActions onSelect={onAdminAction} /> : null}
       {(showNovelties ? [noveltyMetrics, taskMetrics] : [taskMetrics]).map((metrics) => (
         <View key={metrics === noveltyMetrics ? 'novedades' : 'tareas'} style={styles.metricGrid}>
           {metrics.map((metric) => <Pressable key={metric.label} accessibilityRole="button" onPress={metric.action} style={styles.metricCard}><View style={[styles.metricIcon, { backgroundColor: metric.tone }]}><Text style={styles.metricIconText}>{metric.icon}</Text></View>{'alertSeverity' in metric && metric.alertSeverity ? <IsvAlertBell severity={metric.alertSeverity} /> : null}<Text style={styles.metricLabel}>{metric.label}</Text><Text style={styles.metricValue}>{loading ? '—' : metric.value}</Text><Text style={styles.metricLink}>Ver detalle  ›</Text></Pressable>)}
         </View>
       ))}
       <View style={styles.dashboardHint}><Text style={styles.dashboardHintIcon}>✦</Text><View style={{ flex: 1 }}><Text style={styles.dashboardHintTitle}>Tu espacio de trabajo</Text><Text style={styles.dashboardHintCopy}>Consulta tareas, novedades y evidencias desde el menú lateral.</Text></View></View>
+    </View>
+  );
+}
+
+function SuperAdminQuickActions({ onSelect }: { onSelect: (section: PortalSection) => void }) {
+  const actions: { title: string; description: string; icon: string; section: PortalSection }[] = [
+    { title: 'Desbloquear usuario', description: 'Gestionar acceso a cuentas', icon: '⌑', section: 'desbloqueo-cuenta' },
+    { title: 'Cambiar contraseña', description: 'Restablecer clave administrativa', icon: '↻', section: 'cambiar-contrasena' },
+    { title: 'Crear usuario', description: 'Habilitar personal en la plataforma', icon: '＋', section: 'crear-usuario' },
+  ];
+
+  return (
+    <View style={styles.quickActionGrid}>
+      {actions.map((action) => (
+        <Pressable
+          accessibilityLabel={action.title}
+          accessibilityRole="button"
+          key={action.section}
+          onPress={() => onSelect(action.section)}
+          style={styles.quickActionCard}
+        >
+          <View style={styles.quickActionIcon}>
+            <Text style={styles.quickActionIconText}>{action.icon}</Text>
+          </View>
+          <Text style={styles.quickActionTitle}>{action.title}</Text>
+          <Text style={styles.quickActionDescription}>{action.description}</Text>
+        </Pressable>
+      ))}
     </View>
   );
 }
@@ -1184,13 +1242,16 @@ function formatNoveltyDate(value: string | null): string {
   }).format(date);
 }
 
-function NovedadesNoAplica() {
+function NovedadesNoAplica({ isCodeLessOperator = false }: { isCodeLessOperator?: boolean }) {
   return (
     <View style={styles.feedbackCard}>
-      <Text style={styles.emptyTitle}>Novedades no disponibles</Text>
+      <Text style={styles.emptyTitle}>
+        {isCodeLessOperator ? 'Cuenta de operador habilitada' : 'Novedades no disponibles'}
+      </Text>
       <Text style={styles.feedbackText}>
-        Este perfil no tiene un código de operador asociado. No se realiza la
-        consulta de novedades para este usuario.
+        {isCodeLessOperator
+          ? 'Las novedades y tareas se mostrarán cuando Kactus genere el código de operador para esta identificación.'
+          : 'Este perfil no tiene un código de operador asociado. No se realiza la consulta de novedades para este usuario.'}
       </Text>
     </View>
   );
@@ -1221,6 +1282,12 @@ const styles = StyleSheet.create({
   dashboardDate: { alignItems: 'flex-end', backgroundColor: '#FFFFFF', borderColor: '#E7EAEE', borderRadius: radius.medium, borderWidth: 1, paddingHorizontal: 15, paddingVertical: 11 },
   dashboardDateLabel: { color: '#929AA4', fontSize: 9, fontWeight: '800', letterSpacing: 1 },
   dashboardDateValue: { color: '#434B54', fontSize: 12, fontWeight: '700', marginTop: 4 },
+  quickActionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
+  quickActionCard: { alignItems: 'flex-start', backgroundColor: '#FFFFFF', borderColor: '#E7EAEE', borderRadius: 13, borderWidth: 1, flexBasis: 220, flexGrow: 1, gap: 8, minHeight: 128, padding: 16 },
+  quickActionIcon: { alignItems: 'center', backgroundColor: '#FFF0F0', borderRadius: 10, height: 34, justifyContent: 'center', width: 34 },
+  quickActionIconText: { color: colors.primary, fontSize: 18, fontWeight: '800' },
+  quickActionTitle: { color: '#343A40', fontSize: 13, fontWeight: '800' },
+  quickActionDescription: { color: '#7C858F', fontSize: 11 },
   metricGrid: { flexDirection: 'row', gap: 14 },
   metricCard: { backgroundColor: '#FFFFFF', borderColor: '#E7EAEE', borderRadius: 13, borderWidth: 1, flex: 1, gap: 8, minWidth: 0, minHeight: 156, padding: 16 },
   metricIcon: { alignItems: 'center', borderRadius: 10, height: 34, justifyContent: 'center', width: 34 },

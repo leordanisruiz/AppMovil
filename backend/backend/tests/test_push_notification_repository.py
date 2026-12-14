@@ -74,7 +74,7 @@ class PushNotificationRepositoryTests(unittest.TestCase):
     def test_new_open_rows_create_unique_persisted_outbox_deliveries(self) -> None:
         discovery_sql = str(push_notification_repository._POLL_NEW_NOVELTIES)
         self.assertIn('"DW_SUMA"."FactNovedadesSico"', discovery_sql)
-        self.assertIn('"DW_SUMA"."FactICO"', discovery_sql)
+        self.assertIn("'ico'", discovery_sql)
         self.assertIn('"DW_SUMA"."DimEmpleados"', discovery_sql)
         self.assertRegex(
             discovery_sql,

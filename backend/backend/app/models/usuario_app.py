@@ -24,7 +24,7 @@ class UsuarioApp(Base):
             name="uq_usuarios_app_documento_identificacion",
         ),
         CheckConstraint(
-            "rol_id IS NULL OR rol_id IN (1, 2)",
+            "rol_id IS NULL OR rol_id IN (0, 1, 2, 3)",
             name="ck_usuarios_app_rol_id",
         ),
         {"schema": "DW_CONFIG"},

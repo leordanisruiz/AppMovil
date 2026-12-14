@@ -15,19 +15,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Constants from 'expo-constants';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../store/AuthProvider';
 import { colors, radius, spacing, typography } from '../theme';
-import type { RootStackParamList } from '../types/navigation';
-
-type LoginScreenProps = NativeStackScreenProps<RootStackParamList, 'Login'>;
-
-export function LoginScreen({ navigation }: LoginScreenProps) {
+export function LoginScreen() {
   const [identificacion, setIdentificacion] = useState('');
   const [password, setPassword] = useState('');
-  const [isRegisterHovered, setIsRegisterHovered] = useState(false);
   const passwordInputRef = useRef<TextInputInstance>(null);
   const { login, isSigningIn, sessionExpired, signInError } = useAuth();
 
@@ -124,25 +118,6 @@ export function LoginScreen({ navigation }: LoginScreenProps) {
                   onPress={handleLogin}
                 />
               </View>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => navigation.navigate('Register')}
-                onHoverIn={() => setIsRegisterHovered(true)}
-                onHoverOut={() => setIsRegisterHovered(false)}
-                style={({ pressed }) => [
-                  styles.registerLink,
-                  (pressed || isRegisterHovered) && styles.registerLinkActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.registerLinkText,
-                    isRegisterHovered && styles.registerLinkTextActive,
-                  ]}
-                >
-                  Registrarse
-                </Text>
-              </Pressable>
             </View>
 
             <Text style={styles.footer}>Acceso exclusivo para personal autorizado</Text>
@@ -557,21 +532,6 @@ const styles = StyleSheet.create({
     top: 2,
   },
   loginButtonLabel: { color: colors.white, fontSize: typography.body, fontWeight: '700' },
-  registerLink: {
-    alignSelf: 'center',
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.large,
-    paddingVertical: spacing.small,
-  },
-  registerLinkActive: {
-    backgroundColor: '#FFF1F1',
-  },
-  registerLinkText: {
-    color: colors.primary,
-    fontSize: typography.caption,
-    fontWeight: '700',
-  },
-  registerLinkTextActive: { color: colors.primaryPressed, textDecorationLine: 'underline' },
   footer: {
     color: colors.textMuted,
     fontSize: typography.small,

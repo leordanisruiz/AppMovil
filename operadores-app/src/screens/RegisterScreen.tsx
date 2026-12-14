@@ -126,7 +126,7 @@ export function RegisterScreen({ navigation }: RegisterScreenProps) {
   const canRegister =
     validation?.pertenece_suma === true &&
     validation.puede_registrar === true;
-  const hasValidPassword = /^\d{8}$/.test(password);
+  const hasValidPassword = /^\d{6}$/.test(password);
   const passwordsMatch =
     password.length > 0 && password === passwordConfirmation;
 
@@ -291,23 +291,23 @@ export function RegisterScreen({ navigation }: RegisterScreenProps) {
               <>
                 <FormInput
                   keyboardType="number-pad"
-                  label="Contraseña (8 dígitos)"
-                  maxLength={8}
+                  label="Contraseña (6 dígitos)"
+                  maxLength={6}
                   onChangeText={(value) =>
                     setPassword(value.replace(/\D/g, '').slice(0, 8))
                   }
-                  placeholder="Ingresa una contraseña de 8 números"
+                  placeholder="Ingresa una contraseña de 6 números"
                   returnKeyType="next"
                   secureTextEntry
                   value={password}
                 />
                 <Text style={styles.helperText}>
-                  La contraseña debe tener exactamente ocho números.
+                  La contraseña debe tener exactamente seis números.
                 </Text>
                 <FormInput
                   keyboardType="number-pad"
                   label="Confirmar contraseña"
-                  maxLength={8}
+                  maxLength={6}
                   onChangeText={(value) =>
                     setPasswordConfirmation(
                       value.replace(/\D/g, '').slice(0, 8),

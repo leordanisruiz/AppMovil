@@ -13,8 +13,18 @@ _BCRYPT_ROUNDS = 12
 
 
 def hash_password(password: str) -> str:
-    if len(password) != 8 or not password.isascii() or not password.isdigit():
-        raise ValueError("Password must contain exactly eight ASCII digits.")
+    if len(password) != 6 or not password.isascii() or not password.isdigit():
+        raise ValueError("Password must contain exactly six ASCII digits.")
+    return _hash_password_value(password)
+
+
+def hash_initial_password(password: str) -> str:
+    if len(password) != 6 or not password.isascii() or not password.isdigit():
+        raise ValueError("Initial password must contain exactly six ASCII digits.")
+    return _hash_password_value(password)
+
+
+def _hash_password_value(password: str) -> str:
     return bcrypt.hashpw(
         password.encode("utf-8"),
         bcrypt.gensalt(rounds=_BCRYPT_ROUNDS),

@@ -6,7 +6,13 @@ from typing import Any
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
-from app.repositories.novedades_repository import DANOS_FILTER, ICO_FILTER, INASISTENCIAS_FILTER, ISV_FILTER
+from app.repositories.novedades_repository import (
+    DANOS_FILTER,
+    ICO_FILTER,
+    INASISTENCIAS_FILTER,
+    ISV_FILTER,
+    REPORTER_REDACTED_DESCRIPTION,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -24,31 +30,44 @@ _TASK_COLUMNS = """
 """
 
 _ASSIGNABLE_NOVELTIES = f"""
-    SELECT fi."IdIco" AS id_novedad, fi."FechaViaje" AS fecha_novedad,
-           REPLACE(fi."IdSaeConductor"::text, '.0', '') AS codigo,
-           fi."TipoNovedad" AS tipo_novedad, NULL::text AS grupo,
-           NULL::text AS subgrupo,
-           REGEXP_REPLACE(fi."Descripcion", '(?i)/?reportado por.*$', '') AS descripcion,
-           NULL::text AS estado, 'ico'::text AS categoria,
-           NULL::text AS vehiculo, NULL::text AS ruta
-    FROM "DW_SUMA"."FactICO" AS fi
+    SELECT DISTINCT fns."Id" AS id_novedad, fns."FechaIngreso" AS fecha_novedad,
+           BTRIM(fns."Codigo"::text) AS codigo,
+           COALESCE(fi."TipoNovedad", fns."Grupo") AS tipo_novedad,
+           fns."Grupo" AS grupo, fns."Subgrupo" AS subgrupo,
+           {REPORTER_REDACTED_DESCRIPTION} AS descripcion,
+           fns."Estado" AS estado, 'ico'::text AS categoria,
+           fns."Vehiculo"::text AS vehiculo, fns."Ruta"::text AS ruta
+    FROM "DW_SUMA"."FactNovedadesSico" AS fns
+    LEFT JOIN "DW_SUMA"."FactICO" AS fi
+      ON fns."Codigo" = NULLIF(
+          BTRIM(REPLACE(REPLACE(fi."IdSaeConductor"::text, '.0', ''), 'NaN', '')),
+          ''
+      )::integer
+     AND fns."FechaIngreso" = TO_DATE(
+          REPLACE(
+              SUBSTRING(fi."Descripcion" FROM '[0-9]{{2}}[-/][0-9]{{2}}[-/][0-9]{{4}}'),
+              '-', '/'
+          ),
+          'DD/MM/YYYY'
+      )
+     AND fi."TipoNovedad" <> 'I5025'
     WHERE {ICO_FILTER}
     UNION ALL
     SELECT fns."Id", fns."FechaIngreso", BTRIM(fns."Codigo"::text),
-           fns."Novedad", fns."Grupo", fns."Subgrupo", fns."Detalle",
+           fns."Novedad", fns."Grupo", fns."Subgrupo", {REPORTER_REDACTED_DESCRIPTION},
            fns."Estado", 'inasistencias'::text,
            NULL::text AS vehiculo, NULL::text AS ruta
     FROM "DW_SUMA"."FactNovedadesSico" AS fns
     WHERE {INASISTENCIAS_FILTER}
     UNION ALL
     SELECT fns."Id", fns."FechaIngreso", BTRIM(fns."Codigo"::text),
-           fns."Novedad", fns."Grupo", fns."Subgrupo", fns."Detalle",
+           fns."Novedad", fns."Grupo", fns."Subgrupo", {REPORTER_REDACTED_DESCRIPTION},
            fns."Estado", 'danos'::text, fns."Vehiculo"::text, fns."Ruta"::text
     FROM "DW_SUMA"."FactNovedadesSico" AS fns
     WHERE {DANOS_FILTER}
     UNION ALL
     SELECT fns."Id", fns."FechaIngreso", BTRIM(fns."Codigo"::text),
-           fns."Novedad", fns."Grupo", fns."Subgrupo", fns."Detalle",
+           fns."Novedad", fns."Grupo", fns."Subgrupo", {REPORTER_REDACTED_DESCRIPTION},
            fns."Estado", 'isv'::text, fns."Vehiculo"::text, fns."Ruta"::text
     FROM "DW_SUMA"."FactNovedadesSico" AS fns
     WHERE {ISV_FILTER}
@@ -113,7 +132,7 @@ _OPERATOR_BY_CODE = text(
 )
 
 _OPERATOR_NOVELTIES = text(
-    """
+    f"""
     SELECT
         fns."Id" AS id_novedad,
         fns."FechaIngreso" AS fecha_novedad,
@@ -121,7 +140,7 @@ _OPERATOR_NOVELTIES = text(
         fns."Novedad" AS tipo_novedad,
         fns."Grupo" AS grupo,
         fns."Subgrupo" AS subgrupo,
-        fns."Detalle" AS descripcion,
+        {REPORTER_REDACTED_DESCRIPTION} AS descripcion,
         fns."Estado" AS estado
     FROM "DW_SUMA"."FactNovedadesSico" AS fns
     WHERE BTRIM(fns."Codigo"::text) = BTRIM(CAST(:codigo_operador AS text))
@@ -146,7 +165,7 @@ _NOVELTIES_BY_IDS = text(
 ).bindparams(bindparam("novedad_ids", expanding=True))
 
 _NOVELTY_BY_ID = text(
-    """
+    f"""
     SELECT
         fns."Id" AS id_novedad,
         fns."FechaIngreso" AS fecha_novedad,
@@ -154,7 +173,7 @@ _NOVELTY_BY_ID = text(
         fns."Novedad" AS tipo_novedad,
         fns."Grupo" AS grupo,
         fns."Subgrupo" AS subgrupo,
-        fns."Detalle" AS descripcion,
+        {REPORTER_REDACTED_DESCRIPTION} AS descripcion,
         fns."Estado" AS estado,
         de."TipoDocumento" AS tipo_documento,
         de."Identificacion"::text AS identificacion,

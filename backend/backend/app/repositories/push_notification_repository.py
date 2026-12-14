@@ -16,6 +16,7 @@ _SICO_CATEGORY = f"""CASE
     WHEN {ISV_FILTER} THEN 'isv'
     WHEN {DANOS_FILTER} THEN 'danos'
     WHEN {INASISTENCIAS_FILTER} THEN 'inasistencias'
+    WHEN {ICO_FILTER} THEN 'ico'
     ELSE 'otras'
 END"""
 
@@ -26,12 +27,6 @@ _CURRENT_NOVELTIES = f"""
     FROM "DW_SUMA"."FactNovedadesSico" AS fns
     WHERE fns."Estado" IS NULL
        OR UPPER(BTRIM(fns."Estado")) IN ('PEOCESO', 'PROCESO')
-    UNION ALL
-    SELECT 'ico' AS fuente, fi."IdIco" AS id_novedad,
-           NULLIF(BTRIM(REPLACE(fi."IdSaeConductor"::text, '.0', '')), '') AS codigo_operador,
-           'ico' AS categoria
-    FROM "DW_SUMA"."FactICO" AS fi
-    WHERE {ICO_FILTER}
 """
 
 _POLL_OPEN_NOVELTIES = text(
@@ -83,12 +78,6 @@ _SNAPSHOT_CATEGORIES = text(
            {_SICO_CATEGORY}, 0
     FROM "DW_CONFIG".expo_push_seen_novelties AS seen
     JOIN "DW_SUMA"."FactNovedadesSico" AS fns ON fns."Id" = seen.id_novedad
-    UNION ALL
-    SELECT 'ico', fi."IdIco",
-           NULLIF(BTRIM(REPLACE(fi."IdSaeConductor"::text, '.0', '')), ''),
-           'ico', 0
-    FROM "DW_SUMA"."FactICO" AS fi
-    WHERE {ICO_FILTER}
     ON CONFLICT (fuente, id_novedad) DO NOTHING
     """
 )
@@ -123,8 +112,7 @@ _POLL_NEW_NOVELTIES = text(
           AND previous.id_novedad = changed.id_novedad
           AND (previous.codigo_operador IS DISTINCT FROM changed.codigo_operador
                OR previous.categoria IS DISTINCT FROM changed.categoria)
-          AND ((changed.fuente = 'ico' AND viewed.categoria = 'ico')
-               OR (changed.fuente = 'sico' AND viewed.categoria <> 'ico'))
+          AND changed.fuente = 'sico'
         RETURNING viewed.id_novedad
     ), cancel_stale AS (
         UPDATE "DW_CONFIG".expo_push_outbox AS delivery

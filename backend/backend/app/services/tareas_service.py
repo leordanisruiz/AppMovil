@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.repositories.operador_repository import OperadorRepository
+from app.repositories.security_control_repository import SecurityControlRepository
 from app.repositories.tareas_repository import TareasRepository
 from app.repositories.usuario_app_repository import UsuarioAppRepository
 from app.schemas.tarea import (
@@ -68,11 +69,15 @@ class TareasService:
         tareas_repository: TareasRepository,
         operador_repository: OperadorRepository,
         usuario_app_repository: UsuarioAppRepository | None = None,
+        security_control_repository: SecurityControlRepository | None = None,
     ) -> None:
         self._tareas_repository = tareas_repository
         self._operador_repository = operador_repository
         self._usuario_app_repository = (
             usuario_app_repository or UsuarioAppRepository()
+        )
+        self._security_control_repository = (
+            security_control_repository or SecurityControlRepository()
         )
 
     def search_operators_for_assignment(
@@ -208,12 +213,47 @@ class TareasService:
         tipo_documento: str,
         identificacion: str,
     ) -> TareaAsignacionResponse:
-        self._require_assignment_role(
+        role_id = self._require_assignment_role(
             db,
             tipo_documento=tipo_documento,
             identificacion=identificacion,
         )
+        if role_id != 1:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Solo los usuarios administrativos pueden crear tareas.",
+            )
+        creator = f"{tipo_documento}-{identificacion}"
         try:
+            self._security_control_repository.acquire_task_creation_guard(
+                db,
+                creator_key=creator,
+            )
+            recent_task_count = self._security_control_repository.count_recent_tasks(
+                db,
+                usuario_creacion=creator,
+                window_minutes=get_settings().task_burst_window_minutes,
+            )
+            if recent_task_count >= get_settings().task_burst_max_creations:
+                lock_minutes = get_settings().task_burst_lock_minutes
+                self._security_control_repository.lock_for_task_burst(
+                    db,
+                    tipo_documento=tipo_documento,
+                    identificacion=identificacion,
+                    lock_minutes=lock_minutes,
+                )
+                logger.warning(
+                    "Administrative account temporarily locked after a task creation burst."
+                )
+                raise HTTPException(
+                    status_code=423,
+                    detail=(
+                        "La cuenta fue bloqueada temporalmente por actividad inusual. "
+                        "Contacta al administrador."
+                    ),
+                    headers={"Retry-After": str(lock_minutes * 60)},
+                )
+
             operator = self._tareas_repository.get_operator_by_code(
                 db,
                 codigo_operador=request.operador_id,
@@ -273,7 +313,7 @@ class TareasService:
                 novedades_referencias=[item.model_dump() for item in request.novedades_referencias],
                 tipo_tarea=task_type,
                 descripcion=request.descripcion,
-                usuario_creacion=f"{tipo_documento}-{identificacion}",
+                usuario_creacion=creator,
             )
         except HTTPException:
             raise

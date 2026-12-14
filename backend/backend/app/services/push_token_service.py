@@ -55,6 +55,7 @@ class PushTokenService:
             if not (
                 _is_active_operator(employee)
                 or _is_active_task_assigner(employee, user)
+                or _is_active_no_code_operator(employee, user)
             ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -146,6 +147,22 @@ def _is_active_task_assigner(
         return (
             str(employee["EstadoEmpleado"]).strip().upper() == "A"
             and user.rol_id in (1, 2)
+        )
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def _is_active_no_code_operator(
+    employee: Mapping[str, Any] | None,
+    user: Any | None,
+) -> bool:
+    if not employee or user is None:
+        return False
+    try:
+        return (
+            str(employee["EstadoEmpleado"]).strip().upper() == "A"
+            and not str(employee.get("Codigo") or "").strip()
+            and user.rol_id == 3
         )
     except (KeyError, TypeError, AttributeError):
         return False

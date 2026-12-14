@@ -4,8 +4,15 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-ICO_FILTER = """UPPER(fi."Area") NOT IN ('VEHICULOS', 'VEHÍCULOS')
-      AND fi."TipoNovedad" <> 'I5025'"""
+REPORTER_REDACTED_DESCRIPTION = (
+    "REGEXP_REPLACE(fns.\"Detalle\", "
+    "'(?i)/?reportado([[:space:]]+por)?\\y.*$', '')"
+)
+
+ICO_FILTER = """BTRIM(fns."Grupo") IN (
+          'Hallazgo', 'Incumplimiento', 'Incluplimiento', 'Incumplimiento.'
+      )
+      AND fns."Estado" IN ('PEOCESO', 'PROCESO')"""
 INASISTENCIAS_FILTER = """fns."Grupo" LIKE '%Inasistencia%'
       AND fns."Estado" IN ('PEOCESO', 'PROCESO')"""
 DANOS_FILTER = """UPPER(fns."Grupo") ~ 'DA(Ñ|N|Ã)'
@@ -24,17 +31,30 @@ def _viewed_expression(category: str, id_expression: str) -> str:
 
 
 _NOVEDADES_BY_OPERATOR_CODE_QUERY = text(
-    """
-    SELECT
+    f"""
+    SELECT DISTINCT
         fns."Id" AS "IdNovedad",
         fns."FechaIngreso" AS "FechaNovedad",
         fns."Codigo" AS "Codigo",
-        fns."Novedad" AS "TipoNovedad",
+        COALESCE(fi."TipoNovedad", fns."Grupo") AS "TipoNovedad",
         fns."Grupo" AS "Grupo",
         fns."Subgrupo" AS "Subgrupo",
-        fns."Detalle" AS "Descripcion",
+        {REPORTER_REDACTED_DESCRIPTION} AS "Descripcion",
         fns."Estado" AS "Estado"
     FROM "DW_SUMA"."FactNovedadesSico" AS fns
+    LEFT JOIN "DW_SUMA"."FactICO" AS fi
+      ON fns."Codigo" = NULLIF(
+          BTRIM(REPLACE(REPLACE(fi."IdSaeConductor"::text, '.0', ''), 'NaN', '')),
+          ''
+      )::integer
+     AND fns."FechaIngreso" = TO_DATE(
+          REPLACE(
+              SUBSTRING(fi."Descripcion" FROM '[0-9]{{2}}[-/][0-9]{{2}}[-/][0-9]{{4}}'),
+              '-', '/'
+          ),
+          'DD/MM/YYYY'
+      )
+     AND fi."TipoNovedad" <> 'I5025'
     WHERE BTRIM(fns."Codigo"::text) = BTRIM(CAST(:codigo_operador AS text))
       AND (
           fns."Estado" IS NULL
@@ -49,7 +69,7 @@ _INASISTENCIAS_BY_OPERATOR_CODE_QUERY = text(
     SELECT fns."Id" AS "IdNovedad", fns."FechaIngreso" AS "FechaNovedad",
            fns."Codigo" AS "Codigo", fns."Novedad" AS "TipoNovedad",
            fns."Grupo" AS "Grupo", fns."Subgrupo" AS "Subgrupo",
-           fns."Detalle" AS "Descripcion", fns."Estado" AS "Estado",
+           {REPORTER_REDACTED_DESCRIPTION} AS "Descripcion", fns."Estado" AS "Estado",
            {_viewed_expression("inasistencias", 'fns."Id"')} AS "Vista"
     FROM "DW_SUMA"."FactNovedadesSico" AS fns
     WHERE {INASISTENCIAS_FILTER}
@@ -63,7 +83,7 @@ _DANOS_BY_OPERATOR_CODE_QUERY = text(
     SELECT fns."Id" AS "IdNovedad", fns."FechaIngreso" AS "FechaNovedad",
            fns."Codigo" AS "Codigo", fns."Novedad" AS "TipoNovedad",
            fns."Grupo" AS "Grupo", fns."Subgrupo" AS "Subgrupo",
-           fns."Detalle" AS "Descripcion", fns."Estado" AS "Estado",
+           {REPORTER_REDACTED_DESCRIPTION} AS "Descripcion", fns."Estado" AS "Estado",
            fns."Vehiculo"::text AS "Vehiculo", fns."Ruta"::text AS "Ruta",
            {_viewed_expression("danos", 'fns."Id"')} AS "Vista"
     FROM "DW_SUMA"."FactNovedadesSico" AS fns
@@ -78,7 +98,7 @@ _ISV_BY_OPERATOR_CODE_QUERY = text(
     SELECT fns."Id" AS "IdNovedad", fns."FechaIngreso" AS "FechaNovedad",
            fns."Codigo" AS "Codigo", fns."Novedad" AS "TipoNovedad",
            fns."Grupo" AS "Grupo", fns."Subgrupo" AS "Subgrupo",
-           fns."Detalle" AS "Descripcion", fns."Estado" AS "Estado",
+           {REPORTER_REDACTED_DESCRIPTION} AS "Descripcion", fns."Estado" AS "Estado",
            fns."Vehiculo"::text AS "Vehiculo", fns."Ruta"::text AS "Ruta",
            {_viewed_expression("isv", 'fns."Id"')} AS "Vista"
     FROM "DW_SUMA"."FactNovedadesSico" AS fns
@@ -90,27 +110,43 @@ _ISV_BY_OPERATOR_CODE_QUERY = text(
 
 _ICO_BY_OPERATOR_CODE_QUERY = text(
     f"""
-    SELECT fi."IdIco" AS "IdNovedad", fi."FechaViaje" AS "FechaNovedad",
-           REPLACE(fi."IdSaeConductor"::text, '.0', '') AS "Codigo",
-           fi."TipoNovedad" AS "TipoNovedad",
-           NULL AS "Grupo", NULL AS "Subgrupo",
-           REGEXP_REPLACE(fi."Descripcion", '(?i)/?reportado por.*$', '') AS "Descripcion",
-           NULL AS "Estado", {_viewed_expression("ico", 'fi."IdIco"')} AS "Vista"
-    FROM "DW_SUMA"."FactICO" AS fi
+    SELECT DISTINCT fns."Id" AS "IdNovedad",
+           fns."FechaIngreso" AS "FechaNovedad",
+           fns."Codigo" AS "Codigo",
+           COALESCE(fi."TipoNovedad", fns."Grupo") AS "TipoNovedad",
+           fns."Grupo" AS "Grupo",
+           fns."Subgrupo" AS "Subgrupo",
+           {REPORTER_REDACTED_DESCRIPTION} AS "Descripcion",
+           fns."Estado" AS "Estado",
+           {_viewed_expression("ico", 'fns."Id"')} AS "Vista"
+    FROM "DW_SUMA"."FactNovedadesSico" AS fns
+    LEFT JOIN "DW_SUMA"."FactICO" AS fi
+      ON fns."Codigo" = NULLIF(
+          BTRIM(REPLACE(REPLACE(fi."IdSaeConductor"::text, '.0', ''), 'NaN', '')),
+          ''
+      )::integer
+     AND fns."FechaIngreso" = TO_DATE(
+          REPLACE(
+              SUBSTRING(fi."Descripcion" FROM '[0-9]{{2}}[-/][0-9]{{2}}[-/][0-9]{{4}}'),
+              '-', '/'
+          ),
+          'DD/MM/YYYY'
+      )
+     AND fi."TipoNovedad" <> 'I5025'
     WHERE {ICO_FILTER}
-      AND REPLACE(fi."IdSaeConductor"::text, '.0', '') = CAST(:codigo_operador AS text)
-    ORDER BY fi."FechaViaje" DESC NULLS LAST, fi."IdIco" DESC
+      AND BTRIM(fns."Codigo"::text) = CAST(:codigo_operador AS text)
+    ORDER BY fns."FechaIngreso" DESC NULLS LAST, fns."Id" DESC
     """
 )
 
 _MARK_VIEWED_QUERIES = {
     "ico": text(f"""
         INSERT INTO "DW_CONFIG".novedades_vistas (codigo_operador, categoria, id_novedad)
-        SELECT DISTINCT CAST(:codigo_operador AS text), 'ico', fi."IdIco"
-        FROM "DW_SUMA"."FactICO" AS fi
+        SELECT DISTINCT CAST(:codigo_operador AS text), 'ico', fns."Id"
+        FROM "DW_SUMA"."FactNovedadesSico" AS fns
         WHERE {ICO_FILTER}
-          AND REPLACE(fi."IdSaeConductor"::text, '.0', '') = CAST(:codigo_operador AS text)
-          AND fi."IdIco" = :id_novedad
+          AND BTRIM(fns."Codigo"::text) = CAST(:codigo_operador AS text)
+          AND fns."Id" = :id_novedad
         ON CONFLICT (codigo_operador, categoria, id_novedad)
         DO UPDATE SET visto_en = CURRENT_TIMESTAMP
         RETURNING id_novedad
@@ -138,9 +174,9 @@ _MARK_VIEWED_QUERIES = {
 _OPEN_NOVELTIES_COUNT_QUERY = text(
     f"""
     SELECT (
-        (SELECT COUNT(*) FROM "DW_SUMA"."FactICO" AS fi
+        (SELECT COUNT(*) FROM "DW_SUMA"."FactNovedadesSico" AS fns
          WHERE {ICO_FILTER}
-           AND REPLACE(fi."IdSaeConductor"::text, '.0', '') = CAST(:codigo_operador AS text))
+           AND BTRIM(fns."Codigo"::text) = CAST(:codigo_operador AS text))
         +
         (SELECT COUNT(*) FROM "DW_SUMA"."FactNovedadesSico" AS fns
          WHERE {INASISTENCIAS_FILTER}

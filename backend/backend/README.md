@@ -22,48 +22,95 @@ Ejemplo:
 ```
 
 - Credenciales que no coinciden: `401` con `Credenciales incorrectas.`
+- Cuenta bloqueada por fallos o actividad inusual: `423` con el motivo y
+  `Retry-After` cuando aplica.
 - Empleado inactivo: `403` con `El empleado no está activo en Kactus.`
 - Base de datos no disponible: `503` con un mensaje que no expone consultas ni
   credenciales.
 
-### Registro de cuentas
+### Creación de cuentas y protección del login
 
-- `POST /api/v1/auth/validate-registration`: recibe `tipo_documento` e
-  `identificacion`, verifica que la persona exista y esté activa en SUMA, y
-  determina si tiene `Codigo` asignado en Kactus. Si tiene código, es operador
-  y no puede registrar contraseña administrativa.
-- `POST /api/v1/auth/register-password`: vuelve a consultar SUMA antes de
-  aceptar el alta. Acepta `tipo_documento`, `identificacion` y una contraseña
-  de exactamente ocho dígitos ASCII. Rechaza empleados con código de operador
-  Kactus y cuentas ya creadas.
-- El alta guarda un hash bcrypt (nunca la contraseña en claro) y la fecha de
-  creación en `"DW_CONFIG".usuarios_app`. `rol_id` se asigna a partir de
-  `"DW_SUMA"."DimEmpleados"."Clasificacion"`: `ADMINISTRATIVO` o
-  `ADMINISTRATIVA` se guarda como `1`; las demás clasificaciones, como `2`.
-- El login de cuentas sin código de operador valida el hash registrado.
-- El acceso administrativo solo se valida por tipo y número de identificación
-  contra SUMA, como se solicitó; no demuestra control de esos datos. Quien
-  conozca la identificación de un empleado activo podría registrar una clave
-  en su nombre. Para producción debe añadirse un OTP por un canal de contacto
-  previamente verificado, además de limitación de intentos.
+El registro público está deshabilitado. Los endpoints antiguos
+`POST /api/v1/auth/validate-registration` y
+`POST /api/v1/auth/register-password` responden `410 Gone` con la indicación
+de solicitar la cuenta al área administrativa. Las cuentas administrativas se
+crean manualmente por el procedimiento interno autorizado.
 
-Ejemplo de validación:
+El login bloquea una identidad tras 3 contraseñas incorrectas dentro de 15
+minutos y mantiene el bloqueo durante 15 minutos. Los valores se configuran
+con `LOGIN_MAX_FAILED_ATTEMPTS`, `LOGIN_FAILURE_WINDOW_MINUTES` y
+`LOGIN_LOCK_MINUTES`. Un login correcto reinicia el contador. Las sesiones
+Bearer existentes también quedan rechazadas mientras la cuenta esté bloqueada.
 
-```json
-{
-  "tipo_documento": "CC",
-  "identificacion": "5843452"
-}
+Una cuenta administrativa que ya creó 10 tareas en el último minuto no puede
+crear una undécima; se bloquea durante 60 minutos y también se rechazan sus
+sesiones activas. Los umbrales se configuran con `TASK_BURST_MAX_CREATIONS`,
+`TASK_BURST_WINDOW_MINUTES` y `TASK_BURST_LOCK_MINUTES`. El bloqueo se registra
+en `"DW_CONFIG".app_security_controls`; los bloqueos por actividad inusual deben
+investigarse antes de desbloquearlos.
+
+El rol `rol_id = 0` está reservado para Super Admin. Solo este rol puede usar
+la opción **Desbloqueo de cuenta** para consultar bloqueos, desbloquear cuentas
+o bloquear una cuenta durante 15 minutos. Los cambios quedan en
+`"DW_CONFIG".app_security_events`, junto con el administrador que los realizó
+y su IP cuando el proxy confiable la proporcione. Las verificaciones de rol se
+hacen en la API; ocultar el menú no es un control de acceso.
+El DBA debe asignar `rol_id = 0` manualmente a la cuenta autorizada después de
+aplicar la migración 014; no se habilita el registro público. El menú también
+incluye **Cambiar Contraseña** para el rol 0: consulta y cambia únicamente
+cuentas administrativas existentes, valida que no sean operadores y exige
+una contraseña de seis dígitos con confirmación. Cada cambio se audita en
+`app_security_events` sin guardar la contraseña en los logs.
+
+El Super Admin también dispone de **Crear usuario**. Solo se pueden registrar
+empleados activos que todavía no tienen usuario ni código de operador. Los
+operadores sin código requieren confirmación y reciben el rol `rol_id = 3`;
+los roles `1` (Admin) y `2` (Administrativo) son para personal administrativo.
+Si Kactus ya asignó código de operador, la persona debe iniciar sesión con su
+identificación y ese código como contraseña. La contraseña inicial de las
+cuentas sin código se forma con los últimos seis dígitos de la identificación,
+y el alta queda auditada en `app_security_events`.
+
+Los inicios de sesión exitosos incluyen su IP en
+`"DW_CONFIG".app_login_audit.ip_address`. La API confía en `X-Real-IP` solo si
+la conexión inmediata proviene de un rango configurado en
+`TRUSTED_PROXY_CIDRS`. Configure el CIDR más estrecho posible (idealmente la IP
+interna del proxy con `/32`), no toda la red privada Docker; sin configuración
+se guarda la IP del peer y se ignora `X-Real-IP`. Evite exponer la API
+directamente al público. Una consulta de auditoría:
+
+```sql
+SELECT identificacion, codigo_operador, ip_address, login_at
+FROM "DW_CONFIG".app_login_audit
+ORDER BY login_at DESC;
 ```
 
-Ejemplo de alta de contraseña:
+Los límites por identidad no sustituyen un límite de solicitudes por IP en el
+proxy/WAF. Configure también protección de tasa para `/api/v1/auth/login`,
+revise alertas del proxy y no confíe en un `X-Forwarded-For` enviado por el
+cliente sin validar que lo establezca un proxy confiable.
 
-```json
-{
-  "tipo_documento": "CC",
-  "identificacion": "5843452",
-  "password": "12345678"
-}
+Para consultar bloqueos activos:
+
+```sql
+SELECT tipo_documento, identificacion, failed_login_attempts,
+       lock_reason, bloqueado_en, locked_until
+FROM "DW_CONFIG".app_security_controls
+WHERE locked_until > CURRENT_TIMESTAMP
+ORDER BY bloqueado_en DESC;
+```
+
+El vencimiento libera el acceso automáticamente. Un administrador de base de
+datos puede levantar un bloqueo antes de tiempo después de verificar el caso:
+
+```sql
+UPDATE "DW_CONFIG".app_security_controls
+SET failed_login_attempts = 0,
+    failed_login_window_started_at = NULL,
+    locked_until = NULL,
+    lock_reason = NULL,
+    actualizado_en = CURRENT_TIMESTAMP
+WHERE tipo_documento = 'CC' AND identificacion = 'IDENTIFICACION';
 ```
 
 En el inicio de sesión, tanto operadores como usuarios administrativos envían
@@ -121,7 +168,19 @@ de que Operaciones validará la evidencia antes de cerrar la novedad en SICO.
    Aplicar `sql/008_backfill_usuario_roles.sql` para completar roles de
    usuarios ya registrados, `sql/009_task_novelty_references.sql` y finalmente
    `sql/010_push_novedades_y_vistas.sql` para el sondeo por categoría y las
-   lecturas.
+   lecturas. Al migrar una instalación existente a la fuente ICO de SICO,
+   aplicar también `sql/011_ico_desde_novedades_sico.sql` antes de desplegar el
+   worker actualizado. Aplicar también `sql/012_login_audit.sql` para registrar
+   los inicios de sesión exitosos, `sql/013_account_security_controls.sql`
+   para los bloqueos temporales y `sql/014_security_admin_and_login_ips.sql`
+   para el rol Super Admin, IP y eventos de bloqueos manuales, y
+   `sql/015_administrative_password_change_audit.sql` para auditar cambios de
+   contraseña, `sql/016_super_admin_user_creation_and_operator_role.sql` para
+   habilitar el rol 3 y auditar altas, y `sql/017_fix_security_event_legacy_constraint.sql`
+   para retirar una restricción antigua que puede bloquear la auditoría de altas.
+   Aplicar las migraciones 013 a 017 antes de desplegar la
+   nueva API: las rutas autenticadas rechazan solicitudes si no pueden consultar
+   la tabla de controles de seguridad.
    Ejecutar los scripts con el
    proceso de despliegue/DBA; la API no aplica DDL al iniciar.
 5. Configurar `DATABASE_URL` para la instancia PostgreSQL que contiene
@@ -129,9 +188,16 @@ de que Operaciones validará la evidencia antes de cerrar la novedad en SICO.
    `"DW_CONFIG".usuarios_app` y las tablas Expo. La cuenta runtime debe tener
    `USAGE` en los esquemas `"DW_SUMA"` y `"DW_CONFIG"`, `SELECT` en las tablas
    SUMA, `SELECT`/`INSERT` en `"DW_CONFIG".usuarios_app` y
+   `SELECT`/`INSERT` en `"DW_CONFIG".app_login_audit`,
+   `SELECT`/`INSERT` en `"DW_CONFIG".app_security_events` y
+   `SELECT`/`INSERT`/`UPDATE` en `"DW_CONFIG".app_security_controls`, así como
+   `SELECT` en `"DW_OPERACIONAL".tareas_operador` para medir el ritmo de creación.
+   La migración debe crear un índice en tareas y requiere permisos DDL. Además,
    `SELECT`/`INSERT`/`UPDATE` en las tablas `expo_push_*` y
    `SELECT`/`INSERT`/`UPDATE`/`DELETE` en `"DW_CONFIG".novedades_vistas`; también
-   requiere `USAGE`/`SELECT` en las secuencias
+   requiere `USAGE`/`SELECT` en la secuencia
+   `"DW_CONFIG".app_login_audit_id_seq`,
+   `"DW_CONFIG".app_security_events_id_seq` y en las secuencias
    `"DW_CONFIG".expo_push_outbox_id_seq` y
    `"DW_CONFIG".expo_push_novelty_events_id_seq`. La creación inicial requiere permisos
    DDL para DBA. Codifique los caracteres reservados de la URL.
@@ -183,14 +249,19 @@ incluye las novedades y su cantidad para que el frontend pueda mostrar el
 contador sin recalcularlo:
 
 El campo opcional `categoria` acepta `ico`, `inasistencias`, `danos`, `isv` o `todas`
-(valor predeterminado para mantener compatibilidad). ICO consulta FactICO,
-excluye las áreas de vehículos y el tipo I5025, y no tiene estado.
+(valor predeterminado para mantener compatibilidad). ICO consulta
+FactNovedadesSico con grupo `Hallazgo`, `Incumplimiento`, `Incluplimiento` o
+`Incumplimiento.` y estado `PEOCESO` o `PROCESO`. Une opcionalmente FactICO por
+código y fecha extraída de su descripción, excluyendo el tipo `I5025`, para
+conservar el tipo ICO original cuando está disponible;
+la identificación, fecha, grupo, subgrupo, descripción y estado salen de
+FactNovedadesSico. El código de operador se obtiene del perfil autenticado, no
+se limita al código usado en un ejemplo.
 Inasistencias consulta FactNovedadesSico con grupo que contiene
 `Inasistencia` y estado `PEOCESO` o `PROCESO`. Daños operativos consulta
 esa misma tabla con grupo que coincide con `DA(Ñ|N|Ã)` y los mismos estados.
 ISV consulta accidentes cuyo grupo no coincide con ese patrón de daños y
-esté en uno de esos estados. El código de operador se obtiene del perfil
-autenticado, no se limita al código de ejemplo de una consulta. ISV y daños
+esté en uno de esos estados. ISV y daños
 incluyen vehículo y ruta. El total suma los conteos de las cuatro categorías;
 si un registro coincide con varias categorías, cuenta en cada una.
 Las consultas por categoría incluyen `Vista`: al abrir un detalle la app llama
@@ -230,7 +301,7 @@ el usuario debe iniciar sesión nuevamente.
 
 ### Tareas asignadas y evidencias
 
-Las tareas las crea y asigna personal con rol administrativo/de operaciones.
+Las tareas las crea y asigna únicamente personal con rol administrativo.
 Antes de habilitar esta función, aplique `sql/004_create_tareas_operador.sql`
 y `sql/005_task_assignment_roles.sql`. Para la asignación por categoría,
 aplique también `sql/009_task_novelty_references.sql` antes de desplegar este
@@ -254,7 +325,7 @@ Endpoints autenticados:
   coincidencias de esas categorías con ese ID y su operador, para poder
   elegir cuando el mismo número exista en varias fuentes.
 - `GET /api/v1/tareas/asignacion/tipos`: lista los tipos activos.
-- `POST /api/v1/tareas/asignacion`: crea la tarea para un operador y una o
+- `POST /api/v1/tareas/asignacion` (rol administrativo 1): crea la tarea para un operador y una o
   varias novedades. Para identificar la fuente, envíe además de `novedades_ids`
   `novedades_referencias`, una lista de objetos con `categoria` (`ico`,
   `inasistencias` o `danos`) e `id_novedad`. Las referencias se validan contra el
@@ -373,8 +444,8 @@ La cuenta runtime requiere `USAGE` en `"DW_OPERACIONAL"` y
 afectadas. Mantenga los permisos DDL en la cuenta DBA separada. La aplicación
 no aplica migraciones al iniciar.
 
-La pantalla **Asignación de tareas** está disponible para cuentas con `rol_id`
-1 o 2. Permite buscar operadores por código/identificación o una novedad por
+La pantalla **Asignación de tareas** está disponible solo para cuentas con `rol_id`
+1. Permite buscar operadores por código/identificación o una novedad por
 ID, asociar una o varias novedades abiertas, elegir el tipo de tarea y crearla
 en estado `PENDIENTE`. Si el operador tiene tokens Expo activos, el envío se
 encola en `expo_push_outbox`; el proceso `push-worker` debe estar ejecutándose
@@ -464,8 +535,10 @@ de cada proceso API.
 
 El primer sondeo crea un snapshot de las novedades que ya estaban abiertas y
 las marca históricas sin enviar push. Al actualizar una instalación existente,
-la primera inicialización de categorías conserva el histórico SICO y toma un
-snapshot de los ICO existentes. Los sondeos posteriores detectan filas nuevas,
+la primera inicialización de categorías conserva el histórico SICO. La
+migración 011 reclasifica en el snapshot las filas ICO activas de SICO antes
+del worker nuevo, para evitar reenvíos por el cambio de fuente. Los sondeos
+posteriores detectan filas nuevas,
 cambios de operador o categoría, crean un evento por fuente/ID/revisión y una
 entrega por evento/dispositivo y reintentan fallos transitorios con espera
 exponencial. Los IDs de ICO y SICO se distinguen incluso si coinciden. El
@@ -476,7 +549,7 @@ reintentos del receipt.
 
 El worker clasifica ICO, ISV, Inasistencias y Daños operativos con los filtros
 de sus consultas. Si una fila SICO coincide con varias categorías, genera un
-solo push con prioridad ISV, daños e inasistencias. Una restricción única evita
+solo push con prioridad ISV, daños, inasistencias e ICO. Una restricción única evita
 encolar dos veces el mismo evento y dispositivo, sujeto a la ventana de
 duplicación de Expo descrita abajo.
 

@@ -1,5 +1,7 @@
 import logging
+import math
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from typing import Any, NoReturn
 
 from fastapi import HTTPException, status
@@ -10,6 +12,7 @@ from app.core.config import get_settings
 from app.core.security import create_access_token, verify_password
 from app.repositories.login_audit_repository import LoginAuditRepository
 from app.repositories.operador_repository import OperadorRepository
+from app.repositories.security_control_repository import SecurityControlRepository
 from app.repositories.usuario_app_repository import UsuarioAppRepository
 from app.schemas.auth import EmployeeProfile, LoginResponse
 
@@ -22,10 +25,14 @@ class AuthService:
         operador_repository: OperadorRepository,
         usuario_app_repository: UsuarioAppRepository | None = None,
         login_audit_repository: LoginAuditRepository | None = None,
+        security_control_repository: SecurityControlRepository | None = None,
     ) -> None:
         self._operador_repository = operador_repository
         self._usuario_app_repository = usuario_app_repository or UsuarioAppRepository()
         self._login_audit_repository = login_audit_repository or LoginAuditRepository()
+        self._security_control_repository = (
+            security_control_repository or SecurityControlRepository()
+        )
 
     def login(
         self,
@@ -33,28 +40,63 @@ class AuthService:
         *,
         identificacion: str,
         password: str,
+        client_ip: str | None = None,
     ) -> LoginResponse:
         role_id: int | None = None
+        failed_attempts: int | None = None
+        max_failed_attempts = get_settings().login_max_failed_attempts
         try:
             employee_record = self._operador_repository.get_by_identification(
                 db,
                 identificacion=identificacion,
             )
             if employee_record is not None:
+                tipo_documento = str(employee_record["TipoDocumento"])
+                lock = self._security_control_repository.get_active_lock(
+                    db,
+                    tipo_documento=tipo_documento,
+                    identificacion=identificacion,
+                )
+                if lock is not None:
+                    _raise_account_locked(lock)
+
                 if employee_has_operator_code(employee_record):
-                    if str(employee_record["Codigo"]).strip() != password:
-                        employee_record = None
+                    authenticated = str(employee_record["Codigo"]).strip() == password
+                    if authenticated:
+                        user = self._usuario_app_repository.get_by_identity(
+                            db,
+                            tipo_documento=tipo_documento,
+                            identificacion=identificacion,
+                        )
+                        if user is not None and user.rol_id == 3:
+                            role_id = 3
                 else:
-                    authenticated = self._authenticate_administrative_user(
+                    administrative_result = self._authenticate_administrative_user(
                         db,
                         employee_record=employee_record,
                         identificacion=identificacion,
                         password=password,
                     )
-                    if authenticated is None:
-                        employee_record = None
-                    else:
-                        employee_record, role_id = authenticated
+                    authenticated = administrative_result is not None
+                    if administrative_result is not None:
+                        employee_record, role_id = administrative_result
+
+                if not authenticated:
+                    failed_attempt = self._security_control_repository.record_failed_login(
+                        db,
+                        tipo_documento=tipo_documento,
+                        identificacion=identificacion,
+                        max_attempts=max_failed_attempts,
+                        window_minutes=get_settings().login_failure_window_minutes,
+                        lock_minutes=get_settings().login_lock_minutes,
+                    )
+                    if (
+                        failed_attempt["locked_until"] is not None
+                        and failed_attempt["locked_until"] > datetime.now(timezone.utc)
+                    ):
+                        _raise_account_locked(failed_attempt)
+                    failed_attempts = int(failed_attempt["failed_login_attempts"])
+                    employee_record = None
         except SQLAlchemyError as exc:
             self._raise_database_unavailable(exc)
 
@@ -62,7 +104,14 @@ class AuthService:
             logger.warning("Login rejected: credentials did not match an employee.")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Credenciales incorrectas.",
+                detail=(
+                    f"La identificación o la contraseña no coinciden. "
+                    f"Intentos fallidos: {failed_attempts} de {max_failed_attempts}. "
+                    "Verifica los datos e inténtalo nuevamente."
+                    if failed_attempts is not None
+                    else "La identificación o la contraseña no coinciden. "
+                    "Verifica los datos e inténtalo nuevamente."
+                ),
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
@@ -80,7 +129,15 @@ class AuthService:
             document_type=employee.TipoDocumento,
             identification=employee.Identificacion,
         )
-        self._record_successful_login(db, employee)
+        try:
+            self._security_control_repository.clear_failed_logins(
+                db,
+                tipo_documento=employee.TipoDocumento,
+                identificacion=employee.Identificacion,
+            )
+        except SQLAlchemyError as exc:
+            self._raise_database_unavailable(exc)
+        self._record_successful_login(db, employee, client_ip=client_ip)
         logger.info("Login succeeded.")
         return LoginResponse(
             access_token=access_token,
@@ -110,6 +167,8 @@ class AuthService:
         self,
         db: Session,
         employee: EmployeeProfile,
+        *,
+        client_ip: str | None,
     ) -> None:
         try:
             self._login_audit_repository.record_successful_login(
@@ -117,6 +176,7 @@ class AuthService:
                 tipo_documento=employee.TipoDocumento,
                 identificacion=employee.Identificacion,
                 codigo_operador=employee.Codigo,
+                ip_address=client_ip,
             )
             db.commit()
         except SQLAlchemyError as exc:
@@ -158,6 +218,43 @@ def _build_employee_profile(
         Cargo=employee_record["Cargo"],
         EstadoEmpleado=str(employee_record["EstadoEmpleado"]),
         RolId=role_id,
+    )
+
+
+def _raise_account_locked(lock: Mapping[str, Any]) -> NoReturn:
+    locked_until = lock["locked_until"]
+    remaining_seconds = max(
+        1,
+        math.ceil((locked_until - datetime.now(timezone.utc)).total_seconds()),
+    )
+    remaining_minutes = max(1, math.ceil(remaining_seconds / 60))
+    if lock["lock_reason"] == "task_creation_burst":
+        detail = (
+            "La cuenta fue bloqueada temporalmente por actividad inusual. "
+            "Contacta al administrador."
+        )
+    elif lock["lock_reason"] == "manual_super_admin":
+        detail = (
+            "La cuenta fue bloqueada temporalmente por un administrador. "
+            "Contacta al área administrativa."
+        )
+    else:
+        failed_attempts = lock.get("failed_login_attempts")
+        attempts_message = (
+            f" Intentos fallidos: {failed_attempts} de "
+            f"{get_settings().login_max_failed_attempts}."
+            if failed_attempts is not None
+            else ""
+        )
+        detail = (
+            f"La cuenta fue bloqueada.{attempts_message} "
+            f"Espera aproximadamente {remaining_minutes} minutos para que se "
+            "desbloquee y vuelve a intentarlo."
+        )
+    raise HTTPException(
+        status_code=423,
+        detail=detail,
+        headers={"Retry-After": str(remaining_seconds)},
     )
 
 

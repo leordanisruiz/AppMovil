@@ -93,19 +93,10 @@ export function getApiErrorMessage(
 
 export const authService = {
   async login(credentials: AuthCredentials): Promise<AuthSession> {
-    const response = await httpClient
-      .post<LoginResponse>('/auth/login', {
-        identificacion: credentials.identificacion,
-        password: credentials.password,
-      })
-      .catch((error: unknown) => {
-        if (isAxiosError(error) && error.response?.status === 401) {
-          throw new Error(
-            'La identificación o la contraseña no coinciden. Verifícalas e intenta nuevamente.',
-          );
-        }
-        throw error;
-      });
+    const response = await httpClient.post<LoginResponse>('/auth/login', {
+      identificacion: credentials.identificacion,
+      password: credentials.password,
+    });
 
     return {
       accessToken: response.data.access_token,

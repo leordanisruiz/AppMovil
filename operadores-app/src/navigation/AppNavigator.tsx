@@ -4,7 +4,6 @@ import { colors } from '../theme';
 import type { RootStackParamList } from '../types/navigation';
 import { HomeScreen } from '../screens/HomeScreen';
 import { LoginScreen } from '../screens/LoginScreen';
-import { RegisterScreen } from '../screens/RegisterScreen';
 import { ScreenLoading } from '../components/ScreenLoading';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -30,7 +29,6 @@ export function AppNavigator() {
       ) : (
         <>
           <Stack.Screen component={LoginScreen} name="Login" />
-          <Stack.Screen component={RegisterScreen} name="Register" />
         </>
       )}
     </Stack.Navigator>

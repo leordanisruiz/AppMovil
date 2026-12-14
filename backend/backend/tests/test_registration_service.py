@@ -123,7 +123,7 @@ class RegistrationServiceTests(unittest.TestCase):
         self.assertEqual(result.nombre_completo, "Nombre Apellido")
 
         with self.assertRaises(HTTPException) as context:
-            service.register_password(self.db, self.identity, "12345678")
+            service.register_password(self.db, self.identity, "123456")
 
         self.assertEqual(context.exception.status_code, 409)
         self.assertIsNone(self.user_repository.user)
@@ -149,22 +149,22 @@ class RegistrationServiceTests(unittest.TestCase):
         response = self.service.register_password(
             self.db,
             self.identity,
-            "12345678",
+            "123456",
         )
 
         stored_user = self.user_repository.user
         self.assertIsNotNone(stored_user)
-        self.assertNotEqual(stored_user.password_hash, "12345678")
-        self.assertTrue(verify_password("12345678", stored_user.password_hash))
+        self.assertNotEqual(stored_user.password_hash, "123456")
+        self.assertTrue(verify_password("123456", stored_user.password_hash))
         self.assertEqual(response.mensaje, "Contraseña registrada correctamente.")
         self.assertEqual(response.fecha_creacion, stored_user.fecha_creacion)
 
         with self.assertRaises(HTTPException) as duplicate:
-            self.service.register_password(self.db, self.identity, "87654321")
+            self.service.register_password(self.db, self.identity, "876543")
         self.assertEqual(duplicate.exception.status_code, 409)
 
-    def test_registration_password_requires_exactly_eight_ascii_digits(self) -> None:
-        for password in ("1234567", "123456789", "1234abcd", "１２３４５６７８"):
+    def test_registration_password_requires_exactly_six_ascii_digits(self) -> None:
+        for password in ("12345", "1234567", "12abcd", "１２３４５６"):
             with self.subTest(password=password):
                 with self.assertRaises(ValidationError):
                     PasswordRegistrationRequest(
@@ -176,9 +176,9 @@ class RegistrationServiceTests(unittest.TestCase):
         valid = PasswordRegistrationRequest(
             tipo_documento="CC",
             identificacion="5843452",
-            password="12345678",
+            password="123456",
         )
-        self.assertEqual(valid.password, "12345678")
+        self.assertEqual(valid.password, "123456")
 
 
 if __name__ == "__main__":

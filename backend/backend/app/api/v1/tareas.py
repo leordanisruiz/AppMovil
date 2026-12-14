@@ -163,6 +163,9 @@ def listar_tipos_tarea(
     response_model=TareaAsignacionResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Crear y asignar una tarea",
+    responses={
+        423: {"description": "Cuenta bloqueada por actividad inusual."},
+    },
 )
 def crear_asignacion(
     assignment: TareaCreateRequest,
