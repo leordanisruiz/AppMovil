@@ -2,11 +2,20 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Directory, File, Paths } from 'expo-file-system';
 import { isAxiosError } from 'axios';
 import * as Network from 'expo-network';
+import { Platform } from 'react-native';
 import type { TaskEvidenceAsset } from '../types/tarea';
 import { tareasService } from './tareasService';
 
 const STORAGE_KEY = 'evidence-upload-queue-v1';
-const QUEUE_DIRECTORY = new Directory(Paths.document, 'evidence-upload-queue');
+
+let queueDirectory: Directory | null = null;
+
+function getQueueDirectory(): Directory {
+  if (!queueDirectory) {
+    queueDirectory = new Directory(Paths.document, 'evidence-upload-queue');
+  }
+  return queueDirectory;
+}
 
 export type QueuedEvidence = {
   uploadId: string;
@@ -50,6 +59,7 @@ async function writeQueue(entries: QueuedEvidence[]): Promise<void> {
 }
 
 export async function getQueuedEvidence(taskId?: number): Promise<QueuedEvidence[]> {
+  if (Platform.OS === 'web') return [];
   const queue = await readQueue();
   return taskId === undefined ? queue : queue.filter((item) => item.taskId === taskId);
 }
@@ -60,8 +70,12 @@ export async function enqueueEvidence(
   ownerIdentification: string,
   assets: TaskEvidenceAsset[],
 ): Promise<QueuedEvidence[]> {
+  if (Platform.OS === 'web') {
+    throw new Error('La cola sin conexión está disponible en la aplicación móvil.');
+  }
   if (!assets.length) return [];
-  QUEUE_DIRECTORY.create({ idempotent: true, intermediates: true });
+  const directory = getQueueDirectory();
+  directory.create({ idempotent: true, intermediates: true });
   const created: QueuedEvidence[] = [];
   try {
     for (const asset of assets) {
@@ -70,7 +84,7 @@ export async function enqueueEvidence(
       }
       const uploadId = newUploadId();
       const safeName = asset.name.replace(/[^\w.-]/g, '_').slice(-90) || 'evidencia';
-      const destination = new File(QUEUE_DIRECTORY, `${uploadId}-${safeName}`);
+      const destination = new File(directory, `${uploadId}-${safeName}`);
       await new File(asset.uri).copy(destination);
       created.push({
         uploadId,
@@ -125,6 +139,7 @@ let flushInProgress: Promise<number[]> | null = null;
 
 /** Retries one file at a time; upload IDs make server retries idempotent. */
 export function flushEvidenceQueue(ownerIdentification: string): Promise<number[]> {
+  if (Platform.OS === 'web') return Promise.resolve([]);
   if (flushInProgress) return flushInProgress;
   flushInProgress = (async () => {
     const uploadedTaskIds: number[] = [];
