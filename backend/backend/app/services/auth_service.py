@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import create_access_token, verify_password
+from app.repositories.login_audit_repository import LoginAuditRepository
 from app.repositories.operador_repository import OperadorRepository
 from app.repositories.usuario_app_repository import UsuarioAppRepository
 from app.schemas.auth import EmployeeProfile, LoginResponse
@@ -20,9 +21,11 @@ class AuthService:
         self,
         operador_repository: OperadorRepository,
         usuario_app_repository: UsuarioAppRepository | None = None,
+        login_audit_repository: LoginAuditRepository | None = None,
     ) -> None:
         self._operador_repository = operador_repository
         self._usuario_app_repository = usuario_app_repository or UsuarioAppRepository()
+        self._login_audit_repository = login_audit_repository or LoginAuditRepository()
 
     def login(
         self,
@@ -77,6 +80,7 @@ class AuthService:
             document_type=employee.TipoDocumento,
             identification=employee.Identificacion,
         )
+        self._record_successful_login(db, employee)
         logger.info("Login succeeded.")
         return LoginResponse(
             access_token=access_token,
@@ -101,6 +105,28 @@ class AuthService:
         if usuario is None or not verify_password(password, usuario.password_hash):
             return None
         return employee_record, usuario.rol_id
+
+    def _record_successful_login(
+        self,
+        db: Session,
+        employee: EmployeeProfile,
+    ) -> None:
+        try:
+            self._login_audit_repository.record_successful_login(
+                db,
+                tipo_documento=employee.TipoDocumento,
+                identificacion=employee.Identificacion,
+                codigo_operador=employee.Codigo,
+            )
+            db.commit()
+        except SQLAlchemyError as exc:
+            # Authentication remains available if the audit table is not yet
+            # deployed or a temporary database issue blocks this write.
+            db.rollback()
+            logger.error(
+                "Successful login audit write failed (%s).",
+                type(exc).__name__,
+            )
 
     @staticmethod
     def _raise_database_unavailable(exc: SQLAlchemyError) -> NoReturn:
