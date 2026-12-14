@@ -312,7 +312,7 @@ _ENQUEUE_TASK_STATUS_NOTIFICATIONS = text(
               FROM "DW_CONFIG".usuarios_app AS creator
               WHERE creator.tipo_documento = split_part(task.usuario_creacion, '-', 1)
                 AND creator.identificacion = split_part(task.usuario_creacion, '-', 2)
-                AND creator.rol_id IN (1, 2)
+                AND creator.rol_id IN (0, 1, 2)
           )
       )
     ON CONFLICT (task_id, token_hash, task_event)
@@ -349,6 +349,14 @@ _LIST_BY_CREATOR = text(
     """
 )
 
+_LIST_ALL_CREATED = text(
+    f"""
+    SELECT {_TASK_COLUMNS}
+    FROM "DW_OPERACIONAL".tareas_operador
+    ORDER BY fecha_creacion DESC, id DESC
+    """
+)
+
 _GET_BY_ID = text(
     f"""
     SELECT {_TASK_COLUMNS}
@@ -362,6 +370,14 @@ _GET_BY_CREATOR = text(
     SELECT {_TASK_COLUMNS}
     FROM "DW_OPERACIONAL".tareas_operador
     WHERE id = :tarea_id AND usuario_creacion = :usuario_creacion
+    """
+)
+
+_GET_CREATED_BY_ID = text(
+    f"""
+    SELECT {_TASK_COLUMNS}
+    FROM "DW_OPERACIONAL".tareas_operador
+    WHERE id = :tarea_id
     """
 )
 
@@ -461,6 +477,16 @@ _CLOSE_CREATED_TASK = text(
     SET estado = 'CERRADO'
     WHERE id = :tarea_id
       AND usuario_creacion = :usuario_creacion
+      AND estado <> 'CERRADO'
+    RETURNING {_TASK_COLUMNS}
+    """
+)
+
+_CLOSE_ANY_CREATED_TASK = text(
+    f"""
+    UPDATE "DW_OPERACIONAL".tareas_operador
+    SET estado = 'CERRADO'
+    WHERE id = :tarea_id
       AND estado <> 'CERRADO'
     RETURNING {_TASK_COLUMNS}
     """
@@ -605,6 +631,10 @@ class TareasRepository:
         )
         return list(result.mappings().all())
 
+    def list_all_created(self, db: Session) -> list[Mapping[str, Any]]:
+        result = db.execute(_LIST_ALL_CREATED)
+        return list(result.mappings().all())
+
     def get_by_id(
         self,
         db: Session,
@@ -632,6 +662,15 @@ class TareasRepository:
                 "usuario_creacion": usuario_creacion,
             },
         )
+        return result.mappings().one_or_none()
+
+    def get_created_by_id(
+        self,
+        db: Session,
+        *,
+        tarea_id: int,
+    ) -> Mapping[str, Any] | None:
+        result = db.execute(_GET_CREATED_BY_ID, {"tarea_id": tarea_id})
         return result.mappings().one_or_none()
 
     def append_evidences(
@@ -725,6 +764,28 @@ class TareasRepository:
                     "task_id": task["id"],
                     "task_event": "cerrada",
                 },
+            )
+            notification_count = notification_result.rowcount
+            db.commit()
+            if notification_count == 0:
+                logger.warning(
+                    "Task %s closed without any active device to notify.",
+                    task["id"],
+                )
+        return task
+
+    def close_any_created_task(
+        self,
+        db: Session,
+        *,
+        tarea_id: int,
+    ) -> Mapping[str, Any] | None:
+        result = db.execute(_CLOSE_ANY_CREATED_TASK, {"tarea_id": tarea_id})
+        task = result.mappings().one_or_none()
+        if task is not None:
+            notification_result = db.execute(
+                _ENQUEUE_TASK_STATUS_NOTIFICATIONS,
+                {"task_id": task["id"], "task_event": "cerrada"},
             )
             notification_count = notification_result.rowcount
             db.commit()

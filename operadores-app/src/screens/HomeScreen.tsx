@@ -95,8 +95,8 @@ export function HomeScreen() {
   const { operator, logout } = useAuth();
   const navigation = useNavigation();
   const operatorCode = operator?.codigo?.trim() || null;
-  const canAssignTasks = operator?.rolId === 1 || operator?.rolId === 2;
-  const canCreateTasks = operator?.rolId === 1;
+  const canAssignTasks = [0, 1, 2].includes(operator?.rolId ?? -1);
+  const canCreateTasks = operator?.rolId === 0 || operator?.rolId === 1;
   const isSuperAdmin = operator?.rolId === 0;
   const isCodeLessOperator = operator?.rolId === 3 && !operatorCode;
   const canViewNovelties = (Boolean(operatorCode) || operator?.rolId === 3) && !canAssignTasks;
@@ -785,6 +785,9 @@ export function HomeScreen() {
 
           {activeSection === 'tareas' && !canAssignTasks ? (
             <TasksSection initialStatusFilter={taskInitialFilter} operatorCode={operatorCode} />
+          ) : null}
+          {activeSection === 'tareas' && isSuperAdmin ? (
+            <CreatedTasksSection initialStatusFilter={taskInitialFilter} />
           ) : null}
           {activeSection === 'tareas-creadas' && canAssignTasks ? (
             <CreatedTasksSection initialStatusFilter={taskInitialFilter} />

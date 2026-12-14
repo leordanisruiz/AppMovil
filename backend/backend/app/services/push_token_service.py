@@ -146,7 +146,7 @@ def _is_active_task_assigner(
     try:
         return (
             str(employee["EstadoEmpleado"]).strip().upper() == "A"
-            and user.rol_id in (1, 2)
+            and user.rol_id in (0, 1, 2)
         )
     except (KeyError, TypeError, AttributeError):
         return False

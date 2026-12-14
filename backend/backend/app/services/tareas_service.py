@@ -218,7 +218,7 @@ class TareasService:
             tipo_documento=tipo_documento,
             identificacion=identificacion,
         )
-        if role_id != 1:
+        if role_id not in (0, 1):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Solo los usuarios administrativos pueden crear tareas.",
@@ -357,7 +357,7 @@ class TareasService:
         if (
             employee is None
             or employee.get("EstadoEmpleado") != "A"
-            or role_id not in (1, 2)
+            or role_id not in (0, 1, 2)
         ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -407,16 +407,20 @@ class TareasService:
         tipo_documento: str,
         identificacion: str,
     ) -> list[TareaResponse]:
-        self._require_assignment_role(
+        role_id = self._require_assignment_role(
             db,
             tipo_documento=tipo_documento,
             identificacion=identificacion,
         )
         creator = f"{tipo_documento}-{identificacion}"
         try:
-            rows = self._tareas_repository.list_by_creator(
-                db,
-                usuario_creacion=creator,
+            rows = (
+                self._tareas_repository.list_all_created(db)
+                if role_id == 0
+                else self._tareas_repository.list_by_creator(
+                    db,
+                    usuario_creacion=creator,
+                )
             )
         except SQLAlchemyError as exc:
             self._raise_database_unavailable("created task list", exc)
@@ -430,24 +434,28 @@ class TareasService:
         tipo_documento: str,
         identificacion: str,
     ) -> TareaResponse:
-        self._require_assignment_role(
+        role_id = self._require_assignment_role(
             db,
             tipo_documento=tipo_documento,
             identificacion=identificacion,
         )
         creator = f"{tipo_documento}-{identificacion}"
         try:
-            row = self._tareas_repository.get_by_creator(
-                db,
-                tarea_id=tarea_id,
-                usuario_creacion=creator,
+            row = (
+                self._tareas_repository.get_created_by_id(db, tarea_id=tarea_id)
+                if role_id == 0
+                else self._tareas_repository.get_by_creator(
+                    db,
+                    tarea_id=tarea_id,
+                    usuario_creacion=creator,
+                )
             )
         except SQLAlchemyError as exc:
             self._raise_database_unavailable("created task read", exc)
         if row is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="La tarea no existe o no fue creada por este usuario.",
+                detail="La tarea no existe o no tienes permisos para consultarla.",
             )
         return _to_task_response(row)
 
@@ -459,22 +467,26 @@ class TareasService:
         tipo_documento: str,
         identificacion: str,
     ) -> TareaResponse:
-        self._require_assignment_role(
+        role_id = self._require_assignment_role(
             db,
             tipo_documento=tipo_documento,
             identificacion=identificacion,
         )
         creator = f"{tipo_documento}-{identificacion}"
         try:
-            current = self._tareas_repository.get_by_creator(
-                db,
-                tarea_id=tarea_id,
-                usuario_creacion=creator,
+            current = (
+                self._tareas_repository.get_created_by_id(db, tarea_id=tarea_id)
+                if role_id == 0
+                else self._tareas_repository.get_by_creator(
+                    db,
+                    tarea_id=tarea_id,
+                    usuario_creacion=creator,
+                )
             )
             if current is None:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
-                    detail="La tarea no existe o no fue creada por este usuario.",
+                    detail="La tarea no existe o no tienes permisos para gestionarla.",
                 )
             if current["estado"] == "CERRADO":
                 return _to_task_response(current)
@@ -486,10 +498,17 @@ class TareasService:
                         "gestionado la tarea."
                     ),
                 )
-            updated = self._tareas_repository.close_created_task(
-                db,
-                tarea_id=tarea_id,
-                usuario_creacion=creator,
+            updated = (
+                self._tareas_repository.close_any_created_task(
+                    db,
+                    tarea_id=tarea_id,
+                )
+                if role_id == 0
+                else self._tareas_repository.close_created_task(
+                    db,
+                    tarea_id=tarea_id,
+                    usuario_creacion=creator,
+                )
             )
         except HTTPException:
             raise
@@ -499,10 +518,14 @@ class TareasService:
 
         if updated is None:
             try:
-                latest = self._tareas_repository.get_by_creator(
-                    db,
-                    tarea_id=tarea_id,
-                    usuario_creacion=creator,
+                latest = (
+                    self._tareas_repository.get_created_by_id(db, tarea_id=tarea_id)
+                    if role_id == 0
+                    else self._tareas_repository.get_by_creator(
+                        db,
+                        tarea_id=tarea_id,
+                        usuario_creacion=creator,
+                    )
                 )
             except SQLAlchemyError as exc:
                 self._raise_database_unavailable("created task close verification", exc)
@@ -510,7 +533,7 @@ class TareasService:
                 return _to_task_response(latest)
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="La tarea no existe o no fue creada por este usuario.",
+                detail="La tarea no existe o no tienes permisos para gestionarla.",
             )
         logger.info(
             "Task %s closed by creator %s.",
@@ -885,7 +908,7 @@ class TareasService:
             )
         except SQLAlchemyError as exc:
             self._raise_database_unavailable("task completion role lookup", exc)
-        if app_user is not None and app_user.rol_id in (1, 2):
+        if app_user is not None and app_user.rol_id in (0, 1, 2):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Solo el operador asignado puede actualizar el estado de esta tarea.",
@@ -968,17 +991,21 @@ class TareasService:
         except SQLAlchemyError as exc:
             self._raise_database_unavailable("evidence role lookup", exc)
 
-        if app_user is not None and app_user.rol_id in (1, 2):
-            self._require_assignment_role(
+        if app_user is not None and app_user.rol_id in (0, 1, 2):
+            role_id = self._require_assignment_role(
                 db,
                 tipo_documento=tipo_documento,
                 identificacion=identificacion,
             )
             try:
-                task = self._tareas_repository.get_by_creator(
-                    db,
-                    tarea_id=tarea_id,
-                    usuario_creacion=f"{tipo_documento}-{identificacion}",
+                task = (
+                    self._tareas_repository.get_created_by_id(db, tarea_id=tarea_id)
+                    if role_id == 0
+                    else self._tareas_repository.get_by_creator(
+                        db,
+                        tarea_id=tarea_id,
+                        usuario_creacion=f"{tipo_documento}-{identificacion}",
+                    )
                 )
             except SQLAlchemyError as exc:
                 self._raise_database_unavailable("evidence task read", exc)

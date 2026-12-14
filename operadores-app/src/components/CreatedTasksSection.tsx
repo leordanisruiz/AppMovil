@@ -33,7 +33,7 @@ export function CreatedTasksSection({ initialStatusFilter = 'TODAS' }: { initial
   const desktop = Platform.OS === 'web' && width >= 1200;
   const queryClient = useQueryClient();
   const { operator } = useAuth();
-  const canManageEvidence = operator?.rolId === 1 || operator?.rolId === 2;
+  const canManageEvidence = [0, 1, 2].includes(operator?.rolId ?? -1);
   const tasksQuery = useTareasCreadas(true);
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const detailBackSwipe = useMemo(
