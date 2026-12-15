@@ -3,8 +3,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
 from app.core.client_ip import get_client_ip
+from app.core.client_metadata import classify_client_type
+from app.core.database import get_db
 from app.schemas.auth import (
     LoginRequest,
     LoginResponse,
@@ -39,7 +40,14 @@ def login(
         identificacion=credentials.identificacion,
         password=credentials.password,
         client_ip=get_client_ip(request),
+        client_type=classify_client_type(request.headers.get("user-agent")),
+        user_agent=_get_user_agent(request),
     )
+
+
+def _get_user_agent(request: Request) -> str | None:
+    user_agent = request.headers.get("user-agent", "").strip()
+    return user_agent[:1024] or None
 
 
 @router.post(

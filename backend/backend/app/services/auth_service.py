@@ -41,6 +41,8 @@ class AuthService:
         identificacion: str,
         password: str,
         client_ip: str | None = None,
+        client_type: str = "desconocido",
+        user_agent: str | None = None,
     ) -> LoginResponse:
         role_id: int | None = None
         failed_attempts: int | None = None
@@ -137,7 +139,13 @@ class AuthService:
             )
         except SQLAlchemyError as exc:
             self._raise_database_unavailable(exc)
-        self._record_successful_login(db, employee, client_ip=client_ip)
+        self._record_successful_login(
+            db,
+            employee,
+            client_ip=client_ip,
+            client_type=client_type,
+            user_agent=user_agent,
+        )
         logger.info("Login succeeded.")
         return LoginResponse(
             access_token=access_token,
@@ -169,6 +177,8 @@ class AuthService:
         employee: EmployeeProfile,
         *,
         client_ip: str | None,
+        client_type: str,
+        user_agent: str | None,
     ) -> None:
         try:
             self._login_audit_repository.record_successful_login(
@@ -177,6 +187,8 @@ class AuthService:
                 identificacion=employee.Identificacion,
                 codigo_operador=employee.Codigo,
                 ip_address=client_ip,
+                client_type=client_type,
+                user_agent=user_agent,
             )
             db.commit()
         except SQLAlchemyError as exc:

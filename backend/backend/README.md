@@ -80,10 +80,38 @@ se guarda la IP del peer y se ignora `X-Real-IP`. Evite exponer la API
 directamente al público. Una consulta de auditoría:
 
 ```sql
-SELECT identificacion, codigo_operador, ip_address, login_at
+SELECT identificacion, codigo_operador, ip_address, client_type, user_agent,
+       login_at
 FROM "DW_CONFIG".app_login_audit
 ORDER BY login_at DESC;
 ```
+
+Aplicar `sql/019_login_audit_client_metadata.sql` para crear `client_type` y
+`user_agent`. La API clasifica como `movil` los User-Agent que contienen
+`PortalOperadores/`, como `web` los User-Agent de navegador y como
+`desconocido` los demás. El User-Agent se conserva completo (hasta 1024
+caracteres) para identificar navegador/versión o la versión declarada por la
+app. Ambos valores son metadatos declarados por el cliente y sirven para
+auditoría, no para autorizar operaciones.
+
+En producción, agregue `TRUSTED_PROXY_CIDRS` a `backend/.env` con la IP/CIDR
+del peer que aparece como cliente inmediato en los logs del API (el valor
+exacto debe comprobarse después de recrear el contenedor). Para el despliegue
+actual se observó `172.24.0.1`; si se confirma que ese es exclusivamente el
+proxy/gateway que reenvía solicitudes, use `TRUSTED_PROXY_CIDRS=172.24.0.1/32`.
+Restrinja además el puerto publicado del API para que solo el proxy inverso
+pueda acceder: de lo contrario, un cliente que alcance el API por fuera del
+proxy podría falsificar `X-Real-IP`. Reinicie el servicio API tras cambiar el
+`.env` y confirme que el valor está presente dentro del contenedor sin mostrar
+el resto de secretos:
+
+```sh
+docker compose exec api sh -lc 'echo "TRUSTED_PROXY_CIDRS=$TRUSTED_PROXY_CIDRS"'
+```
+
+La IP registrada se toma de `X-Real-IP` únicamente cuando el peer inmediato
+está en `TRUSTED_PROXY_CIDRS`; si no, se registra el peer, como medida contra
+suplantación de cabeceras.
 
 Los límites por identidad no sustituyen un límite de solicitudes por IP en el
 proxy/WAF. Configure también protección de tasa para `/api/v1/auth/login`,
