@@ -81,8 +81,8 @@ jobs:
           EXPECTED="fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c"
 
           ACTUAL=$("$APKSIGNER" verify --print-certs "$APK" \
-            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' \
-            | tr -d ':\r' \
+            | sed -nE 's/^.*Signer: certificate SHA-256 digest: ([[:xdigit:]]+).*$/\1/p' \
+            | head -n 1 \
             | tr '[:upper:]' '[:lower:]')
 
           if [ "$ACTUAL" != "$EXPECTED" ]; then
@@ -90,8 +90,8 @@ jobs:
             exit 1
           fi
 
-          echo "APK signature matches the expected certificate."
-
+          echo "SUCCESS: APK signature matches Google verification certificate."
+          
       - name: Verify registration file inside APK
         run: |
           set -euo pipefail
