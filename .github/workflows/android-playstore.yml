@@ -48,10 +48,15 @@ jobs:
           old = "signingConfig signingConfigs.debug"
           new = "signingConfig signingConfigs.release"
 
-          if old not in content:
-              raise SystemExit("No se encontró signingConfig debug")
+          if content.count(old) != 2:
+              raise SystemExit(
+                  "Estructura de firma inesperada. Revisar build.gradle"
+              )
 
-          content = content.replace(old, new, 1)
+          # Cambiar únicamente la última aparición,
+          # correspondiente al buildType release de la plantilla Expo.
+          before, after = content.rsplit(old, 1)
+          content = before + new + after
 
           signing_block = """
               release {
