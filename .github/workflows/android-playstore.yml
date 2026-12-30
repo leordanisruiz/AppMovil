@@ -38,18 +38,7 @@ jobs:
 
       - name: Configure release signing
         working-directory: operadores-app/android
-        env:
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          cat >> gradle.properties <<EOF
-          MYAPP_UPLOAD_STORE_FILE=portal-operadores-upload.jks
-          MYAPP_UPLOAD_KEY_ALIAS=$KEY_ALIAS
-          MYAPP_UPLOAD_STORE_PASSWORD=$STORE_PASSWORD
-          MYAPP_UPLOAD_KEY_PASSWORD=$KEY_PASSWORD
-          EOF
-
           python3 - <<'PY'
           from pathlib import Path
 
@@ -62,14 +51,14 @@ jobs:
           if old not in content:
               raise SystemExit("No se encontró signingConfig debug")
 
-          content = content.replace(old, new)
+          content = content.replace(old, new, 1)
 
           signing_block = """
               release {
-                  storeFile file(project.property("MYAPP_UPLOAD_STORE_FILE"))
-                  storePassword project.property("MYAPP_UPLOAD_STORE_PASSWORD")
-                  keyAlias project.property("MYAPP_UPLOAD_KEY_ALIAS")
-                  keyPassword project.property("MYAPP_UPLOAD_KEY_PASSWORD")
+                  storeFile file("portal-operadores-upload.jks")
+                  storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                  keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                  keyPassword System.getenv("ANDROID_KEY_PASSWORD")
               }
           """
 
@@ -81,6 +70,10 @@ jobs:
 
       - name: Build signed AAB
         working-directory: operadores-app/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           chmod +x gradlew
           ./gradlew bundleRelease
