@@ -1,0 +1,112 @@
+name: Android Package Verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        working-directory: operadores-app
+        run: npm ci
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate Android project
+        working-directory: operadores-app
+        run: npx expo prebuild --platform android --clean
+
+      - name: Restore verification keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_VERIFICATION_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > operadores-app/android/app/debug.keystore
+          test -s operadores-app/android/app/debug.keystore
+
+      - name: Create verification properties
+        env:
+          VERIFICATION_ID: ${{ secrets.ANDROID_VERIFICATION_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$VERIFICATION_ID"
+          mkdir -p operadores-app/android/app/src/main/assets
+          printf '%s' "$VERIFICATION_ID" > operadores-app/android/app/src/main/assets/adi-registration.properties
+
+      - name: Verify signing certificate
+        run: |
+          keytool -list -v \
+            -keystore operadores-app/android/app/debug.keystore \
+            -alias androiddebugkey \
+            -storepass android \
+            | grep 'SHA256:'
+
+      - name: Build verification APK
+        working-directory: operadores-app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Verify APK signature
+        run: |
+          set -euo pipefail
+
+          APK=$(find operadores-app/android/app/build/outputs/apk/release \
+            -name "*.apk" -type f | head -n 1)
+
+          test -n "$APK"
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
+            -name apksigner -type f | sort -V | tail -n 1)
+
+          "$APKSIGNER" verify --print-certs "$APK"
+
+          EXPECTED="fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c"
+
+          ACTUAL=$("$APKSIGNER" verify --print-certs "$APK" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' \
+            | tr -d ':\r' \
+            | tr '[:upper:]' '[:lower:]')
+
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "ERROR: APK certificate does not match Google verification key."
+            exit 1
+          fi
+
+          echo "APK signature matches the expected certificate."
+
+      - name: Verify registration file inside APK
+        run: |
+          set -euo pipefail
+
+          APK=$(find operadores-app/android/app/build/outputs/apk/release \
+            -name "*.apk" -type f | head -n 1)
+
+          unzip -Z1 "$APK" | grep -Fx 'assets/adi-registration.properties'
+
+          echo "Verification properties file is included in APK."
+
+      - name: Upload verification APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: portal-operadores-verification-apk
+          path: operadores-app/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
